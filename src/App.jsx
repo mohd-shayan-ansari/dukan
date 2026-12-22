@@ -17,7 +17,7 @@ function AppRoutes() {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-canvas text-sm text-ink-soft">
-        Loading Apna Dukan...
+        Loading Ansari POP...
       </div>
     );
   }

@@ -1296,7 +1296,7 @@ if (!process.env.VERCEL) {
     ensureReady()
       .then(() => {
         app.listen(PORT, '0.0.0.0', () => {
-          console.log(`Apna Dukan server running at http://localhost:${PORT} (Supabase PostgreSQL)`);
+          console.log(`Ansari POP server running at http://localhost:${PORT} (Supabase PostgreSQL)`);
         });
       })
       .catch((err) => {

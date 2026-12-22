@@ -6,7 +6,7 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [settings, setSettings] = useState({
-    shop_name: 'Apna Dukan',
+    shop_name: 'Ansari POP',
     site_name: 'Sister Firm (Site)',
     currency: '₹',
   });

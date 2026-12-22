@@ -158,7 +158,7 @@ export async function initSchema() {
 export async function getSettings() {
   const { rows } = await pool.query('SELECT key, value FROM settings');
   const map = {
-    shop_name: 'Apna Dukan',
+    shop_name: 'Ansari POP',
     site_name: 'Sister Firm (Site)',
     currency: '₹',
   };
@@ -192,7 +192,7 @@ export async function seedIfEmpty() {
   const { rows: sRows } = await pool.query("SELECT value FROM settings WHERE key = 'seeded'");
   if (sRows[0]?.value === 'true') return;
 
-  await setSetting('shop_name', 'Apna Dukan');
+  await setSetting('shop_name', 'Ansari POP');
   await setSetting('site_name', 'Sister Firm (Site)');
   await setSetting('currency', '₹');
 
