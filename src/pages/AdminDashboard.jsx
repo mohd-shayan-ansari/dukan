@@ -169,7 +169,7 @@ export function AdminDashboard() {
   const t = summary?.today || {};
   const m = summary?.monthSummary || {};
   const inv = summary?.inventoryTotals || {};
-  const alerts = summary?.alerts || { lowStockItems: [], unpricedItems: [] };
+  const alerts = summary?.alerts || { lowStockItems: [], unpricedItems: [], pendingReviewItems: [] };
   const unpaid = summary?.unpaid || { count: 0, totalQty: 0, totalAmount: 0, groupedByItem: [], entries: [] };
 
   // Filter chart to show days with activity or up to today if current month for visual clarity, actually show all days in month cleanly
@@ -220,58 +220,86 @@ export function AdminDashboard() {
       </div>
 
       {/* Actionable Alerts */}
-      {(alerts.unpricedItems.length > 0 || alerts.lowStockItems.length > 0) && (
-        <div className="grid md:grid-cols-2 gap-3">
-          {alerts.unpricedItems.length > 0 && (
-            <div className="rounded-2xl bg-ret-soft/85 border border-ret/25 px-4 py-3.5 flex items-start justify-between gap-3">
+      {((alerts.pendingReviewItems?.length || 0) > 0 || alerts.unpricedItems.length > 0 || alerts.lowStockItems.length > 0) && (
+        <div className="space-y-3">
+          {alerts.pendingReviewItems?.length > 0 && (
+            <div className="rounded-2xl bg-site-soft/90 border border-site/30 px-4 py-3.5 flex items-start justify-between gap-3">
               <div className="flex items-start gap-2.5">
-                <AlertTriangle className="w-4.5 h-4.5 text-ret shrink-0 mt-0.5" />
+                <Boxes className="w-4.5 h-4.5 text-site shrink-0 mt-0.5" />
                 <div className="text-xs leading-relaxed">
-                  <div className="font-bold text-ret">
-                    {alerts.unpricedItems.length} item{alerts.unpricedItems.length === 1 ? '' : 's'} missing purchase price
+                  <div className="font-bold text-site">
+                    {alerts.pendingReviewItems.length} new item request{alerts.pendingReviewItems.length === 1 ? '' : 's'} from Staff
                   </div>
                   <div className="text-ink-muted mt-0.5">
-                    Profit excludes sales without cost price so numbers stay honest (
-                    {m.unpricedSalesCount > 0
-                      ? `${m.unpricedSalesCount} sale${m.unpricedSalesCount === 1 ? '' : 's'} this month`
-                      : 'no sales affected this month'}
-                    ).
+                    {alerts.pendingReviewItems
+                      .slice(0, 4)
+                      .map((i) => `${i.name} (by ${i.requested_by_name})`)
+                      .join(', ')}
+                    {' '}— please add category, SKU, and purchase price.
                   </div>
                 </div>
               </div>
               <Link
-                to="/inventory?filter=missing_cost"
-                className="shrink-0 inline-flex items-center gap-1 text-xs font-bold text-ret hover:underline whitespace-nowrap"
+                to="/inventory?filter=pending_review"
+                className="shrink-0 inline-flex items-center gap-1 text-xs font-bold text-site hover:underline whitespace-nowrap"
               >
-                Set prices <ArrowRight className="w-3.5 h-3.5" />
+                Review items <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             </div>
           )}
 
-          {alerts.lowStockItems.length > 0 && (
-            <div className="rounded-2xl bg-danger-soft/80 border border-danger/20 px-4 py-3.5 flex items-start justify-between gap-3">
-              <div className="flex items-start gap-2.5">
-                <Boxes className="w-4.5 h-4.5 text-danger shrink-0 mt-0.5" />
-                <div className="text-xs leading-relaxed">
-                  <div className="font-bold text-danger">
-                    {alerts.lowStockItems.length} item{alerts.lowStockItems.length === 1 ? '' : 's'} running low on stock
-                  </div>
-                  <div className="text-ink-muted mt-0.5 truncate max-w-xs sm:max-w-sm">
-                    {alerts.lowStockItems
-                      .slice(0, 3)
-                      .map((i) => `${i.name} (${formatQty(i.stock_qty, i.unit)})`)
-                      .join(', ')}
+          <div className="grid md:grid-cols-2 gap-3">
+            {alerts.unpricedItems.length > 0 && (
+              <div className="rounded-2xl bg-ret-soft/85 border border-ret/25 px-4 py-3.5 flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-4.5 h-4.5 text-ret shrink-0 mt-0.5" />
+                  <div className="text-xs leading-relaxed">
+                    <div className="font-bold text-ret">
+                      {alerts.unpricedItems.length} item{alerts.unpricedItems.length === 1 ? '' : 's'} missing purchase price
+                    </div>
+                    <div className="text-ink-muted mt-0.5">
+                      Profit excludes sales without cost price so numbers stay honest (
+                      {m.unpricedSalesCount > 0
+                        ? `${m.unpricedSalesCount} sale${m.unpricedSalesCount === 1 ? '' : 's'} this month`
+                        : 'no sales affected this month'}
+                      ).
+                    </div>
                   </div>
                 </div>
+                <Link
+                  to="/inventory?filter=missing_cost"
+                  className="shrink-0 inline-flex items-center gap-1 text-xs font-bold text-ret hover:underline whitespace-nowrap"
+                >
+                  Set prices <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
               </div>
-              <Link
-                to="/inventory?filter=low_stock"
-                className="shrink-0 inline-flex items-center gap-1 text-xs font-bold text-danger hover:underline whitespace-nowrap"
-              >
-                Restock <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-          )}
+            )}
+
+            {alerts.lowStockItems.length > 0 && (
+              <div className="rounded-2xl bg-danger-soft/80 border border-danger/20 px-4 py-3.5 flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <Boxes className="w-4.5 h-4.5 text-danger shrink-0 mt-0.5" />
+                  <div className="text-xs leading-relaxed">
+                    <div className="font-bold text-danger">
+                      {alerts.lowStockItems.length} item{alerts.lowStockItems.length === 1 ? '' : 's'} running low on stock
+                    </div>
+                    <div className="text-ink-muted mt-0.5 truncate max-w-xs sm:max-w-sm">
+                      {alerts.lowStockItems
+                        .slice(0, 3)
+                        .map((i) => `${i.name} (${formatQty(i.stock_qty, i.unit)})`)
+                        .join(', ')}
+                    </div>
+                  </div>
+                </div>
+                <Link
+                  to="/inventory?filter=low_stock"
+                  className="shrink-0 inline-flex items-center gap-1 text-xs font-bold text-danger hover:underline whitespace-nowrap"
+                >
+                  Restock <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

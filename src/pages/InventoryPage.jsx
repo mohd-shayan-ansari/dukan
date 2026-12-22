@@ -89,6 +89,7 @@ export function InventoryPage() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((i) => {
+      if (quickFilter === 'pending_review' && !i.pending_review) return false;
       if (quickFilter === 'low_stock' && !i.is_low_stock) return false;
       if (quickFilter === 'missing_cost' && i.purchase_price !== null) return false;
       if (category !== 'All' && i.category !== category) return false;
@@ -103,6 +104,7 @@ export function InventoryPage() {
 
   const lowCount = items.filter((i) => i.is_low_stock).length;
   const missingCostCount = items.filter((i) => i.active && i.purchase_price === null).length;
+  const pendingReviewCount = items.filter((i) => i.active && i.pending_review).length;
 
   const changeFilter = (f) => {
     setQuickFilter(f);
@@ -164,6 +166,7 @@ export function InventoryPage() {
       if (editingItem) {
         payload.active = form.active;
         payload.backfill_mode = form.backfill_mode;
+        payload.clear_review = true;
         const res = await api(`/api/items/${editingItem.id}`, { method: 'PATCH', body: payload });
         notify(
           res.backfilled_count > 0
@@ -324,6 +327,9 @@ export function InventoryPage() {
           <div className="flex flex-wrap gap-2">
             {[
               { id: 'all', label: `All (${items.length})` },
+              ...(pendingReviewCount > 0 || quickFilter === 'pending_review'
+                ? [{ id: 'pending_review', label: `Staff Requests (${pendingReviewCount})`, info: true }]
+                : []),
               { id: 'missing_cost', label: `Missing Cost (${missingCostCount})`, warn: missingCostCount > 0 },
               { id: 'low_stock', label: `Low Stock (${lowCount})`, danger: lowCount > 0 },
             ].map((f) => (
@@ -333,11 +339,15 @@ export function InventoryPage() {
                 onClick={() => changeFilter(f.id)}
                 className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
                   quickFilter === f.id
-                    ? f.danger
+                    ? f.info
+                      ? 'bg-site text-white border-site'
+                      : f.danger
                       ? 'bg-danger text-white border-danger'
                       : f.warn
                       ? 'bg-ret text-white border-ret'
                       : 'bg-ink text-white border-ink'
+                    : f.info
+                    ? 'bg-site-soft text-site border-site/30 hover:bg-site/15'
                     : 'bg-surface text-ink-muted border-line hover:bg-surface-subtle'
                 }`}
               >
@@ -396,15 +406,24 @@ export function InventoryPage() {
                   return (
                     <tr key={it.id} className={`hover:bg-canvas/45 ${!it.active ? 'opacity-55' : ''}`}>
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-ink flex items-center gap-2">
+                        <div className="font-semibold text-ink flex items-center gap-2 flex-wrap">
                           {it.name}
+                          {it.pending_review && (
+                            <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-site-soft text-site border border-site/25">
+                              Staff Request
+                            </span>
+                          )}
                           {!it.active && (
                             <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-surface-subtle text-ink-soft">
                               Archived
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-ink-soft">{it.sku || 'No SKU'} · Unit: {it.unit}</div>
+                        <div className="text-xs text-ink-soft">
+                          {it.sku || 'No SKU'} · Unit: {it.unit}
+                          {it.pending_review && it.requested_by_name ? ` · Added by ${it.requested_by_name}` : ''}
+                          {it.pending_review && it.request_note ? ` · "${it.request_note}"` : ''}
+                        </div>
                       </td>
                       <td className="py-3 px-4 text-ink-muted">{it.category}</td>
                       <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap">

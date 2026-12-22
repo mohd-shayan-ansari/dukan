@@ -98,6 +98,7 @@ function sanitizeItemForRole(row, role) {
     low_stock_threshold: round2(row.low_stock_threshold),
     default_sell_price: row.default_sell_price !== null && row.default_sell_price !== undefined ? Number(row.default_sell_price) : null,
     active: Boolean(row.active),
+    pending_review: Boolean(row.pending_review),
     is_low_stock: Boolean(row.active) && Number(row.stock_qty) <= Number(row.low_stock_threshold),
     updated_at: row.updated_at,
   };
@@ -106,6 +107,8 @@ function sanitizeItemForRole(row, role) {
     base.purchase_price = cost;
     base.inventory_value = cost != null ? round2(Number(row.stock_qty) * cost) : null;
     base.unpriced_sales_count = Number(row.unpriced_sales_count || 0);
+    base.requested_by_name = row.requested_by_name || '';
+    base.request_note = row.request_note || '';
   }
   return base;
 }
@@ -311,14 +314,51 @@ app.get('/api/items', requireAuth, async (req, res, next) => {
 
     const sql = `
       SELECT i.*,
+        u.name AS requested_by_name,
         (SELECT COUNT(*)::int FROM transactions t
          WHERE t.item_id = i.id AND t.voided = 0 AND t.tx_type = 'sale' AND t.unit_cost_snapshot IS NULL) AS unpriced_sales_count
       FROM items i
+      LEFT JOIN users u ON u.id = i.requested_by
       ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-      ORDER BY i.active DESC, i.name ASC
+      ORDER BY i.active DESC, i.pending_review DESC, i.name ASC
     `;
     const { rows } = await query(sql, params);
     res.json(rows.map((r) => sanitizeItemForRole(r, req.user.role)));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Staff (or Admin) can quickly add a missing product so selling never stops,
+// flagging it with pending_review = 1 so Admin can review & add purchase price/details later.
+app.post('/api/items/request', requireAuth, async (req, res, next) => {
+  try {
+    const name = String(req.body?.name || '').trim();
+    if (!name) return res.status(400).json({ error: 'Item name is required.' });
+    const unit = String(req.body?.unit || 'pcs').trim() || 'pcs';
+    const note = String(req.body?.note || '').trim();
+
+    // Reuse existing active item if an exact case-insensitive match already exists
+    const { rows: existing } = await query(
+      `SELECT i.*, u.name AS requested_by_name, 0 AS unpriced_sales_count
+       FROM items i
+       LEFT JOIN users u ON u.id = i.requested_by
+       WHERE i.active = 1 AND LOWER(TRIM(i.name)) = LOWER($1)
+       LIMIT 1`,
+      [name]
+    );
+    if (existing[0]) {
+      return res.json({ item: sanitizeItemForRole(existing[0], req.user.role), existed: true });
+    }
+
+    const { rows } = await query(
+      `INSERT INTO items (sku, name, category, unit, stock_qty, low_stock_threshold, default_sell_price, purchase_price, active, pending_review, requested_by, request_note)
+       VALUES ('', $1, 'Requested', $2, 0, 5, NULL, NULL, 1, 1, $3, $4)
+       RETURNING *, 0 AS unpriced_sales_count`,
+      [name, unit, req.user.id, note]
+    );
+    const created = { ...rows[0], requested_by_name: req.user.name };
+    res.status(201).json({ item: sanitizeItemForRole(created, req.user.role), existed: false });
   } catch (err) {
     next(err);
   }
@@ -395,6 +435,8 @@ app.patch('/api/items/:id', requireAdmin, async (req, res, next) => {
         ? toFiniteNumber(req.body.purchase_price, null)
         : existing.purchase_price;
     const active = req.body?.active !== undefined ? (req.body.active ? 1 : 0) : existing.active;
+    const clearReview = req.body?.clear_review === true || req.body?.pending_review === false;
+    const pendingReview = clearReview ? 0 : (req.body?.pending_review !== undefined ? (req.body.pending_review ? 1 : 0) : existing.pending_review);
     const backfillMode = req.body?.backfill_mode || 'none';
 
     if (purchasePrice !== null && purchasePrice < 0) {
@@ -409,9 +451,9 @@ app.patch('/api/items/:id', requireAdmin, async (req, res, next) => {
       await client.query(
         `UPDATE items
          SET sku = $1, name = $2, category = $3, unit = $4, low_stock_threshold = $5,
-             default_sell_price = $6, purchase_price = $7, active = $8, updated_at = ${nowKolkataSql}
-         WHERE id = $9`,
-        [sku, name, category, unit, lowThreshold, defaultSell, purchasePrice, active, id]
+             default_sell_price = $6, purchase_price = $7, active = $8, pending_review = $9, updated_at = ${nowKolkataSql}
+         WHERE id = $10`,
+        [sku, name, category, unit, lowThreshold, defaultSell, purchasePrice, active, pendingReview, id]
       );
 
       if (purchasePrice !== null) {
@@ -436,9 +478,12 @@ app.patch('/api/items/:id', requireAdmin, async (req, res, next) => {
 
       const { rows } = await client.query(
         `SELECT i.*,
+          u.name AS requested_by_name,
           (SELECT COUNT(*)::int FROM transactions t
            WHERE t.item_id = i.id AND t.voided = 0 AND t.tx_type = 'sale' AND t.unit_cost_snapshot IS NULL) AS unpriced_sales_count
-         FROM items i WHERE i.id = $1`,
+         FROM items i
+         LEFT JOIN users u ON u.id = i.requested_by
+         WHERE i.id = $1`,
         [id]
       );
       return { item: rows[0], backfilledCount };
@@ -627,16 +672,9 @@ app.post('/api/transactions', requireAuth, async (req, res) => {
         throw Object.assign(new Error('Selected item was not found or is inactive.'), { status: 404 });
       }
 
+      // Allow selling / site transfers even when stock is 0 (stock can go negative)
       const delta = stockDeltaForTx(txType, qty);
       const nextStock = round2(Number(item.stock_qty) + delta);
-      if (nextStock < 0) {
-        throw Object.assign(
-          new Error(
-            `Not enough stock for ${item.name}. Available: ${round2(item.stock_qty)} ${item.unit}, requested: ${round2(qty)} ${item.unit}.`
-          ),
-          { status: 400 }
-        );
-      }
 
       let unitCostSnapshot = null;
       if (txType === 'sale' || txType === 'return_sale') {
@@ -822,12 +860,6 @@ app.patch('/api/transactions/:id', requireAdmin, async (req, res) => {
       const newDelta = stockDeltaForTx(existing.tx_type, nextQty);
       const stockChange = round2(newDelta - oldDelta);
       const nextStock = round2(Number(item.stock_qty) + stockChange);
-      if (nextStock < 0) {
-        throw Object.assign(
-          new Error(`Cannot apply edit: stock would drop below 0 (${nextStock} ${item.unit}).`),
-          { status: 400 }
-        );
-      }
 
       const nextTotal = nextRate !== null ? round2(nextQty * nextRate) : 0;
 
@@ -873,13 +905,6 @@ app.post('/api/transactions/:id/void', requireAdmin, async (req, res) => {
       const item = itemRows[0];
       const originalDelta = stockDeltaForTx(tx.tx_type, tx.quantity);
       const nextStock = round2(Number(item.stock_qty) - originalDelta);
-
-      if (nextStock < 0) {
-        throw Object.assign(
-          new Error(`Cannot void: reversing this entry would make stock negative (${nextStock} ${item.unit}).`),
-          { status: 400 }
-        );
-      }
 
       await client.query(`UPDATE items SET stock_qty = $1, updated_at = ${nowKolkataSql} WHERE id = $2`, [
         nextStock,
@@ -996,7 +1021,12 @@ app.get('/api/dashboard/summary', requireAdmin, async (req, res, next) => {
         computeProductBreakdown({ from: monthInfo.from, to: monthInfo.to }),
         computeProductBreakdown({ from: date, to: date }),
         computeUnpaidSummary({ role: 'admin' }),
-        query('SELECT * FROM items WHERE active = 1'),
+        query(
+          `SELECT i.*, u.name AS requested_by_name
+           FROM items i
+           LEFT JOIN users u ON u.id = i.requested_by
+           WHERE i.active = 1`
+        ),
       ]);
 
     const allItems = itemsRes.rows;
@@ -1004,9 +1034,20 @@ app.get('/api/dashboard/summary', requireAdmin, async (req, res, next) => {
     let totalStockValue = 0;
     const lowStockItems = [];
     const unpricedItems = [];
+    const pendingReviewItems = [];
 
     for (const it of allItems) {
       totalUnits += Number(it.stock_qty) || 0;
+      if (it.pending_review) {
+        pendingReviewItems.push({
+          id: Number(it.id),
+          name: it.name,
+          unit: it.unit,
+          stock_qty: round2(it.stock_qty),
+          requested_by_name: it.requested_by_name || 'Staff',
+          request_note: it.request_note || '',
+        });
+      }
       if (it.purchase_price !== null && it.purchase_price !== undefined) {
         totalStockValue += Number(it.stock_qty) * Number(it.purchase_price);
       } else {
@@ -1049,10 +1090,12 @@ app.get('/api/dashboard/summary', requireAdmin, async (req, res, next) => {
         totalStockValue: round2(totalStockValue),
         lowStockCount: lowStockItems.length,
         unpricedCount: unpricedItems.length,
+        pendingReviewCount: pendingReviewItems.length,
       },
       alerts: {
         lowStockItems,
         unpricedItems,
+        pendingReviewItems,
       },
     });
   } catch (err) {

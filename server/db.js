@@ -112,9 +112,17 @@ export async function initSchema() {
       default_sell_price DOUBLE PRECISION,
       purchase_price DOUBLE PRECISION,
       active INTEGER NOT NULL DEFAULT 1,
+      pending_review INTEGER NOT NULL DEFAULT 0,
+      requested_by INTEGER REFERENCES users(id),
+      request_note TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT to_char(NOW() AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI:SS'),
       updated_at TEXT NOT NULL DEFAULT to_char(NOW() AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI:SS')
     );
+
+    -- Safe migrations for existing Supabase databases
+    ALTER TABLE items ADD COLUMN IF NOT EXISTS pending_review INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE items ADD COLUMN IF NOT EXISTS requested_by INTEGER REFERENCES users(id);
+    ALTER TABLE items ADD COLUMN IF NOT EXISTS request_note TEXT NOT NULL DEFAULT '';
 
     CREATE TABLE IF NOT EXISTS transactions (
       id SERIAL PRIMARY KEY,

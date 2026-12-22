@@ -9,12 +9,16 @@ import {
   ChevronUp,
   AlertTriangle,
   Clock,
+  Plus,
 } from 'lucide-react';
 import { api, formatMoney, formatQty, formatDateShort, getTxMeta } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { ItemPicker } from '../components/ItemPicker';
 import { MarkPaidModal } from '../components/MarkPaidModal';
+import { Modal } from '../components/Modal';
+
+const REQUEST_UNITS = ['pcs', 'kg', 'g', 'bag', 'box', 'coil', 'roll', 'tin', 'ltr', 'mtr', 'pkt', 'set', 'pair'];
 
 export function EntryPage() {
   const { settings, today, isAdmin } = useAuth();
@@ -45,6 +49,13 @@ export function EntryPage() {
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+
+  // Quick request new missing item (for Staff / Admin when product isn't in the list yet)
+  const [reqModalOpen, setReqModalOpen] = useState(false);
+  const [reqName, setReqName] = useState('');
+  const [reqUnit, setReqUnit] = useState('pcs');
+  const [reqNote, setReqNote] = useState('');
+  const [reqSaving, setReqSaving] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -149,12 +160,6 @@ export function EntryPage() {
       setFormError('Please enter a valid rate.');
       return;
     }
-    if (deductsStock && stockAfter !== null && stockAfter < 0) {
-      setFormError(
-        `Not enough stock. Only ${formatQty(selectedItem.stock_qty, selectedItem.unit)} left.`
-      );
-      return;
-    }
 
     setSubmitting(true);
     try {
@@ -231,6 +236,37 @@ export function EntryPage() {
       : activeTxType === 'return_site'
       ? `Record Return from ${settings.site_name}`
       : 'Record Stock Purchase';
+
+  const openRequestNewItem = (queryName) => {
+    setReqName(queryName);
+    setReqUnit('pcs');
+    setReqNote('');
+    setReqModalOpen(true);
+  };
+
+  const handleSubmitNewItemRequest = async (e) => {
+    e.preventDefault();
+    if (!reqName.trim()) return;
+    setReqSaving(true);
+    try {
+      const res = await api('/api/items/request', {
+        method: 'POST',
+        body: { name: reqName.trim(), unit: reqUnit, note: reqNote.trim() },
+      });
+      await loadData();
+      handleSelectItem(res.item);
+      setReqModalOpen(false);
+      notify(
+        res.existed
+          ? `"${res.item.name}" already exists — selected it for you.`
+          : `Added "${res.item.name}" & sent request to owner to complete details.`
+      );
+    } catch (err) {
+      notify(err.message, 'error');
+    } finally {
+      setReqSaving(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -340,6 +376,7 @@ export function EntryPage() {
               items={items}
               value={selectedItem?.id}
               onChange={handleSelectItem}
+              onRequestNewItem={openRequestNewItem}
               disabled={loading}
               placeholder={loading ? 'Loading items...' : 'Search item by name or code...'}
             />
@@ -368,12 +405,15 @@ export function EntryPage() {
               {stockAfter !== null && (
                 <div
                   className={`mt-1.5 text-xs font-medium tabular-nums flex items-center gap-1 ${
-                    stockAfter < 0 ? 'text-danger' : 'text-ink-soft'
+                    stockAfter < 0 ? 'text-ret' : 'text-ink-soft'
                   }`}
                 >
-                  {stockAfter < 0 && <AlertTriangle className="w-3.5 h-3.5" />}
                   <span>
-                    Stock after entry: <strong className={stockAfter < 0 ? 'text-danger' : 'text-ink'}>{formatQty(stockAfter, selectedItem.unit)}</strong>
+                    Stock after entry:{' '}
+                    <strong className={stockAfter < 0 ? 'text-ret' : 'text-ink'}>
+                      {formatQty(stockAfter, selectedItem.unit)}
+                    </strong>
+                    {stockAfter < 0 && ' (minus stock)'}
                   </span>
                 </div>
               )}
@@ -746,6 +786,71 @@ export function EntryPage() {
         onClose={() => setMarkPaidTx(null)}
         onSaved={loadData}
       />
+
+      {/* Quick Request New Item Modal */}
+      <Modal
+        open={reqModalOpen}
+        onClose={() => setReqModalOpen(false)}
+        title="Add New Item"
+        subtitle="You can use this item right away. A request will be sent to the owner to complete its details."
+        maxWidth="max-w-sm"
+      >
+        <form onSubmit={handleSubmitNewItemRequest} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-ink-muted mb-1">
+              Item Name <span className="text-danger">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              autoFocus
+              value={reqName}
+              onChange={(e) => setReqName(e.target.value)}
+              placeholder="e.g. Fastener 10mm"
+              className="w-full rounded-xl border border-line-strong px-3 py-2 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-ink-muted mb-1">Unit</label>
+            <select
+              value={reqUnit}
+              onChange={(e) => setReqUnit(e.target.value)}
+              className="w-full rounded-xl border border-line-strong px-3 py-2 text-sm bg-surface outline-none focus:border-brand"
+            >
+              {REQUEST_UNITS.map((u) => (
+                <option key={u} value={u}>{u}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-ink-muted mb-1">Note for owner (optional)</label>
+            <input
+              type="text"
+              value={reqNote}
+              onChange={(e) => setReqNote(e.target.value)}
+              placeholder="Brand, size, or customer request..."
+              className="w-full rounded-xl border border-line-strong px-3 py-2 text-sm outline-none focus:border-brand"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setReqModalOpen(false)}
+              className="px-4 py-2 rounded-xl border border-line text-sm font-semibold text-ink-muted cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={reqSaving}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+            >
+              <Plus className="w-4 h-4" />
+              {reqSaving ? 'Adding...' : 'Add & Select'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
