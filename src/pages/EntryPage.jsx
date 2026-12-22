@@ -10,6 +10,7 @@ import {
   AlertTriangle,
   Clock,
   Plus,
+  IndianRupee,
 } from 'lucide-react';
 import { api, formatMoney, formatQty, formatDateShort, getTxMeta } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -17,6 +18,7 @@ import { useToast } from '../context/ToastContext';
 import { ItemPicker } from '../components/ItemPicker';
 import { MarkPaidModal } from '../components/MarkPaidModal';
 import { Modal } from '../components/Modal';
+import { BhadaForm } from '../components/BhadaForm';
 
 const REQUEST_UNITS = ['pcs', 'kg', 'g', 'bag', 'box', 'coil', 'roll', 'tin', 'ltr', 'mtr', 'pkt', 'set', 'pair'];
 
@@ -30,6 +32,7 @@ export function EntryPage() {
   const [items, setItems] = useState([]);
   const [recentTx, setRecentTx] = useState([]);
   const [unpaidData, setUnpaidData] = useState({ count: 0, totalQty: 0, entries: [] });
+  const [bhadaData, setBhadaData] = useState({ todayPaidTotal: 0, todayPaidCount: 0, unpaidCount: 0, unpaidTotal: 0, unpaidEntries: [], todayEntries: [] });
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [markPaidTx, setMarkPaidTx] = useState(null);
@@ -59,16 +62,18 @@ export function EntryPage() {
 
   const loadData = useCallback(async () => {
     try {
-      const [itemsData, txData, sumData, unpaidRes] = await Promise.all([
+      const [itemsData, txData, sumData, unpaidRes, bhadaRes] = await Promise.all([
         api('/api/items'),
         api(`/api/transactions?from=${today}&to=${today}&limit=15`),
         api(`/api/dashboard/staff-summary?date=${today}`),
         api('/api/dashboard/unpaid'),
+        api(`/api/vehicle/staff-bhada?date=${today}`),
       ]);
       setItems(itemsData);
       setRecentTx(txData);
       setSummary(sumData);
       setUnpaidData(unpaidRes);
+      setBhadaData(bhadaRes);
       setSelectedItem((prev) =>
         prev ? itemsData.find((i) => i.id === prev.id) || null : null
       );
@@ -212,6 +217,7 @@ export function EntryPage() {
     { id: 'sale', label: 'Sale', desc: 'Item, qty & rate', icon: ShoppingBag, activeClass: 'bg-brand text-white border-brand shadow-sm' },
     { id: 'site_out', label: 'To Site', desc: 'Item & qty only', icon: Truck, activeClass: 'bg-site text-white border-site shadow-sm' },
     { id: 'return', label: 'Return', desc: 'From sale or site', icon: RotateCcw, activeClass: 'bg-ret text-white border-ret shadow-sm' },
+    { id: 'bhada', label: 'Bhada', desc: 'Vehicle freight', icon: IndianRupee, activeClass: 'bg-ink text-white border-ink shadow-sm' },
     ...(isAdmin
       ? [{ id: 'purchase', label: 'Restock', desc: 'Purchase stock', icon: PackagePlus, activeClass: 'bg-buy text-white border-buy shadow-sm' }]
       : []),
@@ -283,7 +289,7 @@ export function EntryPage() {
       </div>
 
       {/* Mode selector tabs */}
-      <div className={`grid gap-2.5 ${isAdmin ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-3'}`}>
+      <div className={`grid gap-2.5 ${isAdmin ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5' : 'grid-cols-2 lg:grid-cols-4'}`}>
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = mode === tab.id;
@@ -318,6 +324,9 @@ export function EntryPage() {
 
       <div className="grid lg:grid-cols-5 gap-6 items-start">
         {/* Form Card */}
+        {mode === 'bhada' ? (
+          <BhadaForm onSaved={loadData} />
+        ) : (
         <form
           onSubmit={handleSubmit}
           className="lg:col-span-3 bg-surface border border-line rounded-2xl p-5 sm:p-6 shadow-xs space-y-5"
@@ -377,6 +386,7 @@ export function EntryPage() {
               value={selectedItem?.id}
               onChange={handleSelectItem}
               onRequestNewItem={openRequestNewItem}
+              onSwitchToBhada={() => handleModeChange('bhada')}
               disabled={loading}
               placeholder={loading ? 'Loading items...' : 'Search item by name or code...'}
             />
@@ -644,6 +654,7 @@ export function EntryPage() {
             {submitting ? 'Saving entry...' : submitLabel}
           </button>
         </form>
+        )}
 
         {/* Right Side: Today's Counter Summary & Recent */}
         <div className="lg:col-span-2 space-y-4">
@@ -687,6 +698,71 @@ export function EntryPage() {
                     of {summary.totalItems} items
                   </div>
                 </div>
+              </div>
+              {(bhadaData.todayPaidCount > 0 || bhadaData.unpaidCount > 0) && (
+                <div className="mt-3 pt-3 border-t border-line flex items-center justify-between text-xs tabular-nums">
+                  <span className="font-semibold text-ink-muted inline-flex items-center gap-1.5">
+                    <Truck className="w-3.5 h-3.5 text-site" /> Today&apos;s Bhada
+                  </span>
+                  <span className="font-bold text-ink">
+                    {formatMoney(bhadaData.todayPaidTotal, settings.currency)}
+                    <span className="font-normal text-ink-soft ml-1">
+                      ({bhadaData.todayPaidCount} paid)
+                    </span>
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Unpaid Bhada waiting for payment */}
+          {bhadaData.unpaidCount > 0 && (
+            <div className="bg-surface border border-site/30 rounded-2xl overflow-hidden shadow-xs">
+              <div className="px-4 py-3 border-b border-site/20 bg-site-soft/60 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Truck className="w-4 h-4 text-site" />
+                  <h2 className="font-display text-sm font-bold text-site">
+                    Unpaid Bhada ({bhadaData.unpaidCount})
+                  </h2>
+                </div>
+                <span className="text-[11px] font-semibold text-site tabular-nums">
+                  {formatMoney(bhadaData.unpaidTotal, settings.currency)}
+                </span>
+              </div>
+              <div className="divide-y divide-line max-h-48 overflow-y-auto">
+                {bhadaData.unpaidEntries.map((b) => (
+                  <div key={b.id} className="px-4 py-2.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-ink tabular-nums">
+                        {formatMoney(b.amount, settings.currency)}{' '}
+                        <span className="text-xs font-normal text-ink-soft">
+                          ({b.trip_for === 'site' ? settings.site_name : 'Customer'})
+                        </span>
+                      </div>
+                      <div className="text-xs text-ink-soft truncate">
+                        {b.party_name || b.note || formatDateShort(b.entry_date)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await api(`/api/vehicle/${b.id}/mark-paid`, {
+                            method: 'POST',
+                            body: { paid_date: today },
+                          });
+                          notify(`Bhada marked paid (${formatMoney(b.amount, settings.currency)}).`);
+                          loadData();
+                        } catch (err) {
+                          notify(err.message, 'error');
+                        }
+                      }}
+                      className="shrink-0 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold px-2.5 py-1.5 cursor-pointer"
+                    >
+                      Mark Paid
+                    </button>
+                  </div>
+                ))}
               </div>
             </div>
           )}

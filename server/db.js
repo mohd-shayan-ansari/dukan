@@ -153,6 +153,31 @@ export async function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_tx_payment ON transactions(payment_status, paid_date);
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
+    CREATE TABLE IF NOT EXISTS vehicle_entries (
+      id SERIAL PRIMARY KEY,
+      entry_type TEXT NOT NULL CHECK (entry_type IN ('bhada', 'expense')),
+      expense_category TEXT NOT NULL DEFAULT '',
+      trip_for TEXT NOT NULL DEFAULT 'customer' CHECK (trip_for IN ('customer', 'site', 'other')),
+      amount DOUBLE PRECISION NOT NULL CHECK (amount >= 0),
+      payment_status TEXT NOT NULL DEFAULT 'paid' CHECK (payment_status IN ('paid', 'unpaid')),
+      paid_date TEXT,
+      paid_by INTEGER REFERENCES users(id),
+      paid_at TEXT,
+      party_name TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      entry_date TEXT NOT NULL,
+      created_by INTEGER REFERENCES users(id),
+      voided INTEGER NOT NULL DEFAULT 0,
+      void_reason TEXT,
+      voided_by INTEGER REFERENCES users(id),
+      voided_at TEXT,
+      created_at TEXT NOT NULL DEFAULT to_char(NOW() AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI:SS')
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_vehicle_date ON vehicle_entries(entry_date);
+    CREATE INDEX IF NOT EXISTS idx_vehicle_type ON vehicle_entries(entry_type);
+    CREATE INDEX IF NOT EXISTS idx_vehicle_payment ON vehicle_entries(payment_status, paid_date);
+
     -- Enable RLS with no public anon policies so Supabase PostgREST cannot expose shop data publicly.
     -- Our Express backend connects as the database owner via DATABASE_URL.
     ALTER TABLE settings ENABLE ROW LEVEL SECURITY;
@@ -160,6 +185,7 @@ export async function initSchema() {
     ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
     ALTER TABLE items ENABLE ROW LEVEL SECURITY;
     ALTER TABLE transactions ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE vehicle_entries ENABLE ROW LEVEL SECURITY;
   `);
 }
 

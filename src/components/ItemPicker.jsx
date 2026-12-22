@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { Search, ChevronDown, Check, Package, Plus } from 'lucide-react';
+import { Search, ChevronDown, Check, Package, Plus, Truck } from 'lucide-react';
 import { formatQty } from '../lib/api';
 
 function escapeRegExp(str) {
@@ -29,6 +29,7 @@ export function ItemPicker({
   value,
   onChange,
   onRequestNewItem,
+  onSwitchToBhada,
   placeholder = 'Search and pick an item...',
   disabled = false,
 }) {
@@ -45,6 +46,9 @@ export function ItemPicker({
   );
 
   const trimmedQuery = query.trim();
+  const isBhadaQuery =
+    Boolean(onSwitchToBhada) &&
+    /^(bhada|freight|kiraya|pickup|delivery|gadi|gaadi|vehicle)/i.test(trimmedQuery);
 
   const filtered = useMemo(() => {
     if (!trimmedQuery) return items;
@@ -177,6 +181,27 @@ export function ItemPicker({
             />
           </div>
           <div ref={listRef} className="max-h-64 overflow-y-auto py-1">
+            {isBhadaQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onSwitchToBhada();
+                }}
+                className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left bg-buy-soft/75 hover:bg-buy-soft border-b border-buy/15 cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Truck className="w-4 h-4 text-buy shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-buy truncate">Bhada (Pickup Vehicle)</div>
+                    <div className="text-[11px] text-ink-soft truncate">Switch to Bhada entry — kept separate from shop stock</div>
+                  </div>
+                </div>
+                <span className="shrink-0 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-buy text-white">
+                  Open
+                </span>
+              </button>
+            )}
             {filtered.length === 0 ? (
               <div className="px-4 py-5 text-center space-y-3">
                 <div className="text-sm text-ink-soft">No matching items found.</div>

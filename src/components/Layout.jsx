@@ -10,6 +10,7 @@ import {
   Store,
   ShieldCheck,
   UserCheck,
+  Truck,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -22,6 +23,7 @@ export function Layout({ children }) {
         { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
         { to: '/entry', label: 'New Entry', icon: PlusCircle },
         { to: '/inventory', label: 'Inventory & Cost', icon: Boxes },
+        { to: '/vehicle', label: 'Pickup Vehicle', icon: Truck },
         { to: '/ledger', label: 'Ledger', icon: History },
         { to: '/settings', label: 'Users & Settings', icon: Settings },
       ]

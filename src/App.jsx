@@ -10,6 +10,7 @@ import { StockPage } from './pages/StockPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { LedgerPage } from './pages/LedgerPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { VehiclePage } from './pages/VehiclePage';
 
 function AppRoutes() {
   const { user, loading, isAdmin } = useAuth();
@@ -44,6 +45,10 @@ function AppRoutes() {
         <Route
           path="/inventory"
           element={isAdmin ? <InventoryPage /> : <Navigate to="/stock" replace />}
+        />
+        <Route
+          path="/vehicle"
+          element={isAdmin ? <VehiclePage /> : <Navigate to="/entry" replace />}
         />
         <Route
           path="/settings"

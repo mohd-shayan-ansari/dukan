@@ -1203,6 +1203,354 @@ app.patch('/api/users/:id', requireAdmin, async (req, res, next) => {
   }
 });
 
+// --- Pickup Vehicle (Bhada Income & Expenses — strictly separate from shop profit/revenue) ---
+const VEHICLE_EXPENSE_CATEGORIES = ['driver_salary', 'fuel', 'maintenance', 'insurance', 'other'];
+
+function sanitizeVehicleRow(r) {
+  return {
+    id: Number(r.id),
+    entry_type: r.entry_type,
+    expense_category: r.expense_category || '',
+    trip_for: r.trip_for || 'customer',
+    amount: round2(r.amount),
+    payment_status: r.payment_status || 'paid',
+    paid_date: r.paid_date || null,
+    party_name: r.party_name || '',
+    note: r.note || '',
+    entry_date: r.entry_date,
+    created_by: r.created_by !== null && r.created_by !== undefined ? Number(r.created_by) : null,
+    created_by_name: r.created_by_name || 'Unknown',
+    voided: Boolean(r.voided),
+    void_reason: r.void_reason || '',
+    created_at: r.created_at,
+  };
+}
+
+// Staff-safe endpoint: Bhada only (NEVER exposes vehicle expenses or profit/loss)
+app.get('/api/vehicle/staff-bhada', requireAuth, async (req, res, next) => {
+  try {
+    const date = isValidYMD(req.query.date) ? req.query.date : localToday();
+    const [todayRes, unpaidRes] = await Promise.all([
+      query(
+        `SELECT v.*, u.name AS created_by_name
+         FROM vehicle_entries v
+         LEFT JOIN users u ON u.id = v.created_by
+         WHERE v.voided = 0 AND v.entry_type = 'bhada' AND (v.entry_date = $1 OR COALESCE(v.paid_date, v.entry_date) = $1)
+         ORDER BY v.id DESC`,
+        [date]
+      ),
+      query(
+        `SELECT v.*, u.name AS created_by_name
+         FROM vehicle_entries v
+         LEFT JOIN users u ON u.id = v.created_by
+         WHERE v.voided = 0 AND v.entry_type = 'bhada' AND v.payment_status = 'unpaid'
+         ORDER BY v.entry_date ASC, v.id ASC`
+      ),
+    ]);
+
+    let todayPaidTotal = 0;
+    let todayPaidCount = 0;
+    for (const r of todayRes.rows) {
+      if (r.payment_status === 'paid' && (r.paid_date || r.entry_date) === date) {
+        todayPaidTotal += Number(r.amount) || 0;
+        todayPaidCount += 1;
+      }
+    }
+
+    const unpaidEntries = unpaidRes.rows.map(sanitizeVehicleRow);
+    res.json({
+      date,
+      todayPaidTotal: round2(todayPaidTotal),
+      todayPaidCount,
+      todayEntries: todayRes.rows.map(sanitizeVehicleRow),
+      unpaidCount: unpaidEntries.length,
+      unpaidTotal: round2(unpaidEntries.reduce((s, x) => s + x.amount, 0)),
+      unpaidEntries,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Add Bhada (Staff & Admin) or Vehicle Expense (Admin only)
+app.post('/api/vehicle', requireAuth, async (req, res, next) => {
+  try {
+    const entryType = req.body?.entry_type === 'expense' ? 'expense' : 'bhada';
+    if (entryType === 'expense' && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Only Admin can enter vehicle expenses.' });
+    }
+
+    const amount = toFiniteNumber(req.body?.amount, null);
+    if (amount === null || amount <= 0) {
+      return res.status(400).json({ error: 'Amount must be greater than zero.' });
+    }
+
+    const entryDate = isValidYMD(req.body?.entry_date) ? req.body.entry_date : localToday();
+    const partyName = String(req.body?.party_name || '').trim();
+    const note = String(req.body?.note || '').trim();
+
+    let expenseCategory = '';
+    let tripFor = 'customer';
+    let paymentStatus = 'paid';
+    let paidDate = entryDate;
+    let paidBy = req.user.id;
+
+    if (entryType === 'expense') {
+      const rawCat = String(req.body?.expense_category || 'other').trim();
+      expenseCategory = VEHICLE_EXPENSE_CATEGORIES.includes(rawCat) ? rawCat : 'other';
+      tripFor = 'other';
+    } else {
+      const rawTrip = String(req.body?.trip_for || 'customer').trim();
+      tripFor = ['customer', 'site', 'other'].includes(rawTrip) ? rawTrip : 'customer';
+      paymentStatus = req.body?.payment_status === 'unpaid' ? 'unpaid' : 'paid';
+      paidDate = paymentStatus === 'paid' ? entryDate : null;
+      paidBy = paymentStatus === 'paid' ? req.user.id : null;
+    }
+
+    const { rows } = await query(
+      `INSERT INTO vehicle_entries (
+         entry_type, expense_category, trip_for, amount, payment_status,
+         paid_date, paid_by, paid_at, party_name, note, entry_date, created_by
+       ) VALUES (
+         $1, $2, $3, $4, $5, $6, $7,
+         CASE WHEN $5 = 'paid' THEN ${nowKolkataSql} ELSE NULL END,
+         $8, $9, $10, $11
+       ) RETURNING id`,
+      [entryType, expenseCategory, tripFor, amount, paymentStatus, paidDate, paidBy, partyName, note, entryDate, req.user.id]
+    );
+
+    const { rows: fullRows } = await query(
+      `SELECT v.*, u.name AS created_by_name
+       FROM vehicle_entries v
+       LEFT JOIN users u ON u.id = v.created_by
+       WHERE v.id = $1`,
+      [rows[0].id]
+    );
+
+    res.status(201).json(sanitizeVehicleRow(fullRows[0]));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Mark an unpaid Bhada entry as paid
+app.post('/api/vehicle/:id/mark-paid', requireAuth, async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const paidDate = isValidYMD(req.body?.paid_date) ? req.body.paid_date : localToday();
+    const noteAppend = String(req.body?.note || '').trim();
+
+    const { rows } = await query('SELECT * FROM vehicle_entries WHERE id = $1', [id]);
+    const entry = rows[0];
+    if (!entry) return res.status(404).json({ error: 'Vehicle entry not found.' });
+    if (entry.voided) return res.status(400).json({ error: 'Cannot mark a voided entry as paid.' });
+    if (entry.entry_type !== 'bhada') return res.status(400).json({ error: 'Only Bhada entries can be marked paid.' });
+    if (entry.payment_status === 'paid') return res.status(400).json({ error: 'Already marked as paid.' });
+
+    const nextNote = noteAppend ? (entry.note ? `${entry.note} | Paid: ${noteAppend}` : `Paid: ${noteAppend}`) : entry.note;
+    await query(
+      `UPDATE vehicle_entries
+       SET payment_status = 'paid', paid_date = $1, paid_by = $2, paid_at = ${nowKolkataSql}, note = $3
+       WHERE id = $4`,
+      [paidDate, req.user.id, nextNote, id]
+    );
+
+    const { rows: fullRows } = await query(
+      `SELECT v.*, u.name AS created_by_name
+       FROM vehicle_entries v
+       LEFT JOIN users u ON u.id = v.created_by
+       WHERE v.id = $1`,
+      [id]
+    );
+    res.json(sanitizeVehicleRow(fullRows[0]));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Admin-only full vehicle profit/loss summary
+app.get('/api/vehicle/summary', requireAdmin, async (req, res, next) => {
+  try {
+    const date = isValidYMD(req.query.date) ? req.query.date : localToday();
+    const monthInfo = getMonthDateRange(req.query.month || date.slice(0, 7));
+
+    const { rows } = await query(
+      `SELECT v.*, u.name AS created_by_name
+       FROM vehicle_entries v
+       LEFT JOIN users u ON u.id = v.created_by
+       WHERE v.voided = 0
+       ORDER BY v.entry_date DESC, v.id DESC`
+    );
+
+    const makeBucket = () => ({
+      bhadaReceived: 0,
+      bhadaCount: 0,
+      customerBhada: 0,
+      siteBhada: 0,
+      expensesTotal: 0,
+      expenseCount: 0,
+      expenseByCategory: {
+        driver_salary: 0,
+        fuel: 0,
+        maintenance: 0,
+        insurance: 0,
+        other: 0,
+      },
+      netProfit: 0,
+      isProfitable: true,
+    });
+
+    const todayBucket = makeBucket();
+    const monthBucket = makeBucket();
+    const allTimeBucket = makeBucket();
+
+    const byDay = new Map();
+    for (let d = 1; d <= monthInfo.daysInMonth; d++) {
+      const key = `${monthInfo.month}-${String(d).padStart(2, '0')}`;
+      byDay.set(key, { date: key, day: String(d).padStart(2, '0'), bhada: 0, expenses: 0, net: 0 });
+    }
+
+    const unpaidEntries = [];
+    const monthEntries = [];
+
+    const addToBucket = (b, r, amt) => {
+      if (r.entry_type === 'bhada') {
+        b.bhadaReceived += amt;
+        b.bhadaCount += 1;
+        if (r.trip_for === 'site') b.siteBhada += amt;
+        else b.customerBhada += amt;
+      } else {
+        b.expensesTotal += amt;
+        b.expenseCount += 1;
+        const cat = VEHICLE_EXPENSE_CATEGORIES.includes(r.expense_category) ? r.expense_category : 'other';
+        b.expenseByCategory[cat] += amt;
+      }
+    };
+
+    for (const r of rows) {
+      const amt = Number(r.amount) || 0;
+      const isPaidBhada = r.entry_type === 'bhada' && r.payment_status === 'paid';
+      const isUnpaidBhada = r.entry_type === 'bhada' && r.payment_status === 'unpaid';
+      const effDate = r.entry_type === 'bhada' ? (r.paid_date || r.entry_date) : r.entry_date;
+
+      if (isUnpaidBhada) {
+        unpaidEntries.push(sanitizeVehicleRow(r));
+        if (r.entry_date >= monthInfo.from && r.entry_date <= monthInfo.to) {
+          monthEntries.push(sanitizeVehicleRow(r));
+        }
+        continue;
+      }
+
+      if (isPaidBhada || r.entry_type === 'expense') {
+        addToBucket(allTimeBucket, r, amt);
+        if (effDate === date) addToBucket(todayBucket, r, amt);
+        if (effDate >= monthInfo.from && effDate <= monthInfo.to) {
+          addToBucket(monthBucket, r, amt);
+          monthEntries.push(sanitizeVehicleRow(r));
+          const dayRow = byDay.get(effDate);
+          if (dayRow) {
+            if (r.entry_type === 'bhada') dayRow.bhada += amt;
+            else dayRow.expenses += amt;
+          }
+        }
+      }
+    }
+
+    const finalize = (b) => {
+      b.bhadaReceived = round2(b.bhadaReceived);
+      b.customerBhada = round2(b.customerBhada);
+      b.siteBhada = round2(b.siteBhada);
+      b.expensesTotal = round2(b.expensesTotal);
+      for (const k of Object.keys(b.expenseByCategory)) {
+        b.expenseByCategory[k] = round2(b.expenseByCategory[k]);
+      }
+      b.netProfit = round2(b.bhadaReceived - b.expensesTotal);
+      b.isProfitable = b.netProfit >= 0;
+      return b;
+    };
+
+    const dailySeries = Array.from(byDay.values()).map((d) => ({
+      ...d,
+      bhada: round2(d.bhada),
+      expenses: round2(d.expenses),
+      net: round2(d.bhada - d.expenses),
+    }));
+
+    const unpaidTotal = round2(unpaidEntries.reduce((s, e) => s + e.amount, 0));
+
+    res.json({
+      date,
+      month: monthInfo.month,
+      today: finalize(todayBucket),
+      monthSummary: finalize(monthBucket),
+      allTime: finalize(allTimeBucket),
+      dailySeries,
+      unpaidBhada: {
+        count: unpaidEntries.length,
+        totalAmount: unpaidTotal,
+        entries: unpaidEntries,
+      },
+      entries: monthEntries,
+      allEntriesCount: rows.length,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/vehicle/:id/void', requireAdmin, async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const reason = String(req.body?.reason || 'Voided by admin').trim();
+    const { rowCount } = await query(
+      `UPDATE vehicle_entries
+       SET voided = 1, void_reason = $1, voided_by = $2, voided_at = ${nowKolkataSql}
+       WHERE id = $3 AND voided = 0`,
+      [reason, req.user.id, id]
+    );
+    if (!rowCount) return res.status(404).json({ error: 'Entry not found or already voided.' });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/export/vehicle.csv', requireAdmin, async (req, res, next) => {
+  try {
+    const { rows } = await query(
+      `SELECT v.*, u.name AS created_by_name
+       FROM vehicle_entries v
+       LEFT JOIN users u ON u.id = v.created_by
+       WHERE v.voided = 0
+       ORDER BY v.entry_date DESC, v.id DESC`
+    );
+    const header = ['Date', 'Type', 'Trip For / Category', 'Payment', 'Paid Date', 'Amount', 'Party', 'Note', 'Entered By'];
+    const lines = [header.join(',')];
+    for (const r of rows) {
+      lines.push(
+        [
+          r.entry_date,
+          r.entry_type,
+          r.entry_type === 'bhada' ? r.trip_for : r.expense_category,
+          r.entry_type === 'bhada' ? r.payment_status : 'paid',
+          r.paid_date || '',
+          round2(r.amount),
+          r.party_name || '',
+          r.note || '',
+          r.created_by_name || '',
+        ]
+          .map(csvCell)
+          .join(',')
+      );
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="ansari-pop-vehicle-${localToday()}.csv"`);
+    res.send(lines.join('\n'));
+  } catch (err) {
+    next(err);
+  }
+});
+
 // --- CSV Exports (Admin) ---
 app.get('/api/export/transactions.csv', requireAdmin, async (req, res, next) => {
   try {
