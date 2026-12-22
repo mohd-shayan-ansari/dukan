@@ -8,7 +8,6 @@ export function BhadaForm({ onSaved }) {
   const { settings, today } = useAuth();
   const { notify } = useToast();
 
-  const [tripFor, setTripFor] = useState('customer');
   const [amount, setAmount] = useState('');
   const [paymentStatus, setPaymentStatus] = useState('paid');
   const [partyName, setPartyName] = useState('');
@@ -32,7 +31,7 @@ export function BhadaForm({ onSaved }) {
         method: 'POST',
         body: {
           entry_type: 'bhada',
-          trip_for: tripFor,
+          trip_for: 'customer',
           amount: num,
           payment_status: paymentStatus,
           party_name: partyName.trim(),
@@ -65,36 +64,6 @@ export function BhadaForm({ onSaved }) {
         <span>
           Pickup vehicle freight (<strong>Bhada</strong>) entry — tracked separately from shop items and stock.
         </span>
-      </div>
-
-      <div>
-        <label className="block text-xs font-semibold text-ink-muted uppercase tracking-wider mb-2">
-          Trip For
-        </label>
-        <div className="grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={() => setTripFor('customer')}
-            className={`py-2.5 px-3 rounded-xl text-sm font-semibold border transition-all cursor-pointer ${
-              tripFor === 'customer'
-                ? 'bg-site text-white border-site shadow-xs'
-                : 'bg-surface text-ink-muted border-line-strong hover:bg-surface-subtle'
-            }`}
-          >
-            Customer Delivery
-          </button>
-          <button
-            type="button"
-            onClick={() => setTripFor('site')}
-            className={`py-2.5 px-3 rounded-xl text-sm font-semibold border transition-all cursor-pointer ${
-              tripFor === 'site'
-                ? 'bg-site text-white border-site shadow-xs'
-                : 'bg-surface text-ink-muted border-line-strong hover:bg-surface-subtle'
-            }`}
-          >
-            {settings.site_name}
-          </button>
-        </div>
       </div>
 
       <div className="grid sm:grid-cols-2 gap-4">
@@ -171,13 +140,13 @@ export function BhadaForm({ onSaved }) {
       <div className="grid sm:grid-cols-2 gap-3.5">
         <div>
           <label className="block text-xs font-semibold text-ink-muted mb-1">
-            {tripFor === 'site' ? 'Site / Driver Name' : 'Customer Name'} {paymentStatus === 'unpaid' ? '(recommended)' : '(optional)'}
+            Customer Name {paymentStatus === 'unpaid' ? '(recommended)' : '(optional)'}
           </label>
           <input
             type="text"
             value={partyName}
             onChange={(e) => setPartyName(e.target.value)}
-            placeholder={tripFor === 'site' ? settings.site_name : 'Optional'}
+            placeholder="Optional"
             className="w-full rounded-xl border border-line-strong bg-surface px-3.5 py-2 text-sm outline-none focus:border-brand"
           />
         </div>

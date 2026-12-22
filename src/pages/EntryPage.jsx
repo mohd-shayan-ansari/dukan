@@ -734,10 +734,7 @@ export function EntryPage() {
                   <div key={b.id} className="px-4 py-2.5 flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-sm font-semibold text-ink tabular-nums">
-                        {formatMoney(b.amount, settings.currency)}{' '}
-                        <span className="text-xs font-normal text-ink-soft">
-                          ({b.trip_for === 'site' ? settings.site_name : 'Customer'})
-                        </span>
+                        {formatMoney(b.amount, settings.currency)}
                       </div>
                       <div className="text-xs text-ink-soft truncate">
                         {b.party_name || b.note || formatDateShort(b.entry_date)}

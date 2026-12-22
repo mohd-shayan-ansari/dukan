@@ -80,7 +80,6 @@ export function VehiclePage() {
   const [modalType, setModalType] = useState(null); // 'expense' | 'bhada' | null
   const [amount, setAmount] = useState('');
   const [expenseCategory, setExpenseCategory] = useState('driver_salary');
-  const [tripFor, setTripFor] = useState('customer');
   const [paymentStatus, setPaymentStatus] = useState('paid');
   const [partyName, setPartyName] = useState('');
   const [note, setNote] = useState('');
@@ -106,7 +105,6 @@ export function VehiclePage() {
     setModalType(type);
     setAmount('');
     setExpenseCategory('driver_salary');
-    setTripFor('customer');
     setPaymentStatus('paid');
     setPartyName('');
     setNote('');
@@ -127,7 +125,7 @@ export function VehiclePage() {
       if (modalType === 'expense') {
         payload.expense_category = expenseCategory;
       } else {
-        payload.trip_for = tripFor;
+        payload.trip_for = 'customer';
         payload.payment_status = paymentStatus;
       }
       await api('/api/vehicle', { method: 'POST', body: payload });
@@ -279,9 +277,8 @@ export function VehiclePage() {
           <div className="font-display text-3xl font-bold text-brand tabular-nums mt-3">
             {formatMoney(m.bhadaReceived, settings.currency)}
           </div>
-          <div className="mt-2 pt-2 border-t border-line flex justify-between text-xs tabular-nums text-ink-soft">
-            <span>Customer: <strong className="text-ink">{formatMoney(m.customerBhada, settings.currency)}</strong></span>
-            <span>Site: <strong className="text-site">{formatMoney(m.siteBhada, settings.currency)}</strong></span>
+          <div className="text-xs text-ink-soft mt-2 tabular-nums">
+            {m.bhadaCount} paid trip{m.bhadaCount === 1 ? '' : 's'} in {selectedMonth}
           </div>
         </div>
 
@@ -350,9 +347,6 @@ export function VehiclePage() {
                 <div className="min-w-0">
                   <div className="text-sm font-semibold text-ink">
                     {formatMoney(u.amount, settings.currency)}
-                    <span className="ml-2 text-[11px] font-medium text-site bg-site-soft px-2 py-0.5 rounded-full capitalize">
-                      {u.trip_for === 'site' ? settings.site_name : 'Customer'}
-                    </span>
                   </div>
                   <div className="text-xs text-ink-soft mt-0.5">
                     {formatDateShort(u.entry_date)}
@@ -516,7 +510,7 @@ export function VehiclePage() {
                       </td>
                       <td className="py-3 px-4 font-medium text-ink whitespace-nowrap">
                         {isBhada ? (
-                          <span>{e.trip_for === 'site' ? settings.site_name : 'Customer Delivery'}</span>
+                          <span>Delivery Bhada</span>
                         ) : (
                           <span className="inline-flex items-center gap-1.5">
                             <span className="w-2 h-2 rounded-full" style={{ backgroundColor: getCatColor(e.expense_category) }} />
@@ -596,53 +590,29 @@ export function VehiclePage() {
               </div>
             </div>
           ) : (
-            <>
-              <div>
-                <label className="block text-xs font-semibold text-ink-muted mb-1.5">Trip For</label>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { id: 'customer', label: 'Customer Delivery' },
-                    { id: 'site', label: settings.site_name },
-                  ].map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setTripFor(opt.id)}
-                      className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                        tripFor === opt.id
-                          ? 'bg-site text-white border-site'
-                          : 'bg-surface text-ink-muted border-line hover:bg-surface-subtle'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
+            <div>
+              <label className="block text-xs font-semibold text-ink-muted mb-1.5">Payment Status</label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPaymentStatus('paid')}
+                  className={`rounded-xl border py-2 text-xs font-bold cursor-pointer ${
+                    paymentStatus === 'paid' ? 'bg-brand text-white border-brand' : 'bg-surface border-line text-ink-muted'
+                  }`}
+                >
+                  Paid
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPaymentStatus('unpaid')}
+                  className={`rounded-xl border py-2 text-xs font-bold cursor-pointer ${
+                    paymentStatus === 'unpaid' ? 'bg-ret text-white border-ret' : 'bg-surface border-line text-ink-muted'
+                  }`}
+                >
+                  Not Paid
+                </button>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-ink-muted mb-1.5">Payment Status</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPaymentStatus('paid')}
-                    className={`rounded-xl border py-2 text-xs font-bold cursor-pointer ${
-                      paymentStatus === 'paid' ? 'bg-brand text-white border-brand' : 'bg-surface border-line text-ink-muted'
-                    }`}
-                  >
-                    Paid
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPaymentStatus('unpaid')}
-                    className={`rounded-xl border py-2 text-xs font-bold cursor-pointer ${
-                      paymentStatus === 'unpaid' ? 'bg-ret text-white border-ret' : 'bg-surface border-line text-ink-muted'
-                    }`}
-                  >
-                    Not Paid
-                  </button>
-                </div>
-              </div>
-            </>
+            </div>
           )}
 
           <div className="grid grid-cols-2 gap-3">
@@ -676,7 +646,7 @@ export function VehiclePage() {
 
           <div>
             <label className="block text-xs font-semibold text-ink-muted mb-1">
-              {modalType === 'expense' ? 'Driver / Shop / Provider (optional)' : 'Customer / Site (optional)'}
+              {modalType === 'expense' ? 'Driver / Shop / Provider (optional)' : 'Customer Name (optional)'}
             </label>
             <input
               type="text"
