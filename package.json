@@ -1,0 +1,32 @@
+{
+  "name": "dukan-inventory",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shop inventory management and profit dashboard with Staff and Admin roles",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:server": "node --no-warnings --watch server/index.js",
+    "dev:client": "vite",
+    "build": "vite build",
+    "start": "node --no-warnings server/index.js",
+    "test:smoke": "node --no-warnings scripts/smoke-test.mjs"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^18.0.10",
+    "express": "^5.1.0",
+    "lucide-react": "^0.511.0",
+    "pg": "^8.23.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-router-dom": "^7.6.0",
+    "recharts": "^2.15.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@vitejs/plugin-react": "^4.5.0",
+    "tailwindcss": "^4.1.7",
+    "vite": "^6.3.5"
+  }
+}
